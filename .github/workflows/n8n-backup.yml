@@ -1,0 +1,43 @@
+name: Backup n8n workflows
+on:
+  workflow_dispatch:        # manual trigger
+  schedule:
+    - cron: "0 5 * * *"     # daily at 05:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Fetch workflows from n8n Cloud
+        env:
+          N8N_API_KEY: ${{ secrets.N8N_API_KEY }}
+          N8N_BASE: ${{ vars.N8N_BASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p workflows
+          curl -sH "X-N8N-API-KEY: $N8N_API_KEY" "$N8N_BASE/api/v1/workflows" \
+            | jq -c '.data[]' | while read -r wf; do
+                id=$(echo "$wf"   | jq -r '.id')
+                name=$(echo "$wf" | jq -r '.name')
+                slug=$(echo "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
+                curl -sH "X-N8N-API-KEY: $N8N_API_KEY" "$N8N_BASE/api/v1/workflows/$id" \
+                  | jq '.' > "workflows/${id}__${slug}.json"
+              done
+
+      - name: Commit & push if changed
+        run: |
+          git config user.name "n8n-bot"
+          git config user.email "actions@github.com"
+          git add workflows || true
+          git diff --cached --quiet || git commit -m "backup: update workflows"
+          git push
